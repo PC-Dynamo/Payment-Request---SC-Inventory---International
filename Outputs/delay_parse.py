@@ -2,7 +2,10 @@
 # Vendored from the Shipment Schedule app (PC-Dynamo/Shipment-Schedule-for-
 # International-Open-Order, Outputs/delay_parse.py as of main 87f9904, 15 Oct
 # 2026) so this app reads the Order Department's Cin7 notes the same way, at its
-# own refresh (17 Nov 2026). Unchanged below this header - keep the two in step.
+# own refresh (17 Nov 2026). Unchanged below this header except one fix of
+# 1 Dec 2026 (the report date on an "As per ... report 30 Nov, ETA 10 Dec"
+# line is not the forwarder ETA; "without buffer" keeps the stated ETA) -
+# keep the two in step.
 """
 delay_parse.py - read Cin7 purchase-order `internalComments` and recover the
 shipment's ETA history, so the report can show how far a PO has slipped from
@@ -271,6 +274,12 @@ def _parse_entry(stamp: dt.datetime, author: str, body: str,
         src = _SOURCE_RE.search(line)
         scan = line[src.end():] if src else line
         lds = _find_dates(scan, ref, notes)
+        # The report's own date follows the attribution: "As per Ice Cargo update
+        # report 30 Nov, ETA 10 Dec 2026 without buffer." When the ETA is on the
+        # same line (Order Department, 30 Nov 2026) that date was read as the
+        # forwarder's pre-buffer ETA. It is the report date, never an ETA.
+        if src and lds and not scan[:lds[0][0]].strip(" \t,.:;-"):
+            lds = lds[1:]
         if not lds:
             continue
 
@@ -322,9 +331,12 @@ def _parse_entry(stamp: dt.datetime, author: str, body: str,
             elif len(lds) >= 2 and lds[-1][1] == e.eta:
                 # One "ETA" token at the end of an arithmetic chain: the date
                 # immediately before it is the pre-buffer arrival.
+                # "without buffer": the stated ETA is the forwarder's own.
                 prev = lds[-2][1]
-                if prev != e.eta and prev not in etd_hits:
+                if prev != e.eta and prev not in etd_hits and not no_buf:
                     e.eta_shipper = prev
+                elif no_buf:
+                    e.eta_shipper = e.eta
             else:
                 e.eta_shipper = e.eta
             if no_buf:

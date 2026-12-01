@@ -835,10 +835,44 @@ def test_nov24():
     check(BR._cell_values(by["PO-1|full"])["_pct"] in (0.333, 0.334), "the exports carry the one-decimal share")
 
 
+def test_dec01():
+    """1 Dec (Arlene / Idelyn): one-line ETA notes from 30 Nov, and Watson under its Retail Pro name."""
+    import update_cache as U
+    note = ("30 Nov 2026 10:44 am - Elrina Zhang\n"
+            "As per Ice Cargo update report 30 Nov, ETA 10 Dec 2026 without buffer.\n"
+            "23 Nov 2026 9:25 am - Dynamo Fitness Order Department  \n"
+            "As per Ice Cargo update report 23 Nov\n"
+            "ETA 9 Dec 2026 + 7 days buffer = ETA 16 Dec 202\n")
+    got = U.notes_eta(note)
+    check(got["eta_port"] == "2026-12-10" and got["eta"] == "2026-12-10",
+          "the report date (30 Nov) on a one-line note is not the forwarder ETA (PO-134899: 10 Dec)")
+    old = ("23 Nov 2026 9:25 am - Dynamo Fitness Order Department  \n"
+           "As per Ice Cargo update report 23 Nov\nETA 9 Dec 2026 + 7 days buffer = ETA 16 Dec 2026\n")
+    check(U.notes_eta(old)["eta_port"] == "2026-12-09" and U.notes_eta(old)["eta"] == "2026-12-16",
+          "the two-line note keeps its forwarder ETA and buffered ETA")
+    buf = ("30 Nov 2026 10:00 am - Elrina Zhang\n"
+           "As per MF update report 30 Nov, ETA 3 Dec 2026 + 7 days buffer = ETA 10 Dec 2026\n")
+    check(U.notes_eta(buf)["eta_port"] == "2026-12-03" and U.notes_eta(buf)["eta"] == "2026-12-10",
+          "a one-line note with a buffer keeps the pre-buffer ETA")
+
+    ov = {"special_arrangements": {"Watson Gym Equipment": {"deposit_pct": 25, "anchor": "etd", "offset_days": -7,
+                                                            "currency": "GBP", "rule": "25% deposit"}}}
+    po = {"is_open": True, "stage_raw": "Production-Allocated", "is_approved": True,
+          "supplier": "Watson Gym Equipment Ltd", "po_date": "2026-11-26", "value_usd": 657.0, "usd_exact": True,
+          "eta_cin7": "2027-02-22", "ship": {}, "state": "NSW"}
+    lines, _ = P.auto_lines({"pos": {"PO-YAG6663": po}}, [], ov, {}, {})
+    check(len(lines) == 2 and all(ln["currency"] == "GBP" for ln in lines),
+          "Watson's GBP arrangement reaches a PO raised under \"Watson Gym Equipment Ltd\" (PO-YAG6663)")
+    other = dict(po, supplier="Impulse Qingdao Health Tech Co Ltd")
+    lines, _ = P.auto_lines({"pos": {"PO-SOM6670": other}}, [], ov, {}, {})
+    check(all(ln["currency"] == "USD" for ln in lines), "another supplier does not pick up Watson's arrangement")
+
+
 def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
-               test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_data):
+               test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
+               test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")

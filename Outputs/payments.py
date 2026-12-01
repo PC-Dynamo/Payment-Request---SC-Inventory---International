@@ -119,6 +119,31 @@ def forwarder_dates(po: dict) -> dict:
             "shifted": shifted, "note_stamp": None, "source": "shipment"}
 
 
+def by_supplier(table: dict):
+    """Look a supplier up in a table keyed by supplier name (special
+    arrangements): the exact name first, else the same word match
+    the terms book uses.
+
+    From 27 Nov 2026 Retail Pro raises POs in Cin7 under the suppliers' full
+    legal names: PO-YAG6663 is "Watson Gym Equipment Ltd", so Watson's GBP
+    arrangement keyed "Watson Gym Equipment" missed it and the lines came out in
+    USD (Arlene / Idelyn, 1 Dec)."""
+    keyed = {M._key(k): v for k, v in table.items()}
+    book = T.TermsBook([{"supplier_name": k} for k in table])
+
+    def get(*names):
+        names = [n for n in names if n]
+        for n in names:
+            if M._key(n) in keyed:
+                return keyed[M._key(n)]
+        for n in names:
+            row = book.match(n)
+            if row:
+                return keyed[M._key(row["supplier_name"])]
+        return None
+    return get
+
+
 def weekdays_for(currency: str | None, pay_weekdays: dict | None = None) -> tuple:
     table = pay_weekdays or PAY_WEEKDAYS
     return tuple(table.get((currency or "USD").upper(), table.get("USD", DEFAULT_PAY_WEEKDAYS)))
@@ -310,7 +335,7 @@ def auto_lines(cache: dict, terms_rows: list[dict], overrides: dict,
         if not _evidence(st) and not (kind == "deposit" and deposit_pct_of(st.get("pay_type")) is not None):
             continue          # e.g. only the "Final" box ticked: says nothing about the split
         recorded.setdefault(po_ref, set()).add(kind)
-    special = {M._key(k): v for k, v in (overrides.get("special_arrangements") or {}).items()}
+    special = by_supplier(overrides.get("special_arrangements") or {})
     transit = overrides.get("transit_weeks") or {}
     lines: list[dict] = []
     stats = {"open_pos": 0, "bulk_excluded": 0, "no_terms": set(), "no_eta": 0,
@@ -339,7 +364,7 @@ def auto_lines(cache: dict, terms_rows: list[dict], overrides: dict,
         stats["open_pos"] += 1
         ship = po.get("ship") or {}
         trow = book.match(po["supplier"])
-        sp = special.get(M._key((trow or {}).get("supplier_name") or po["supplier"]))
+        sp = special((trow or {}).get("supplier_name"), po["supplier"])
         rule = T.parse_terms(trow, sp)
         if not sp:
             cal = cal_by.get(M._key(po["supplier"]))
