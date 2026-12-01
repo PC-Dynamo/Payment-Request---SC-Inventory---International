@@ -26,6 +26,7 @@ import sources as S  # noqa: E402
 CACHE = HERE / "payment_cache.json"
 PAYLOAD = HERE / "report_payload.json"
 OVERRIDES = HERE / "overrides.json"
+RP_SUPPLIERS = HERE / "rp_suppliers.json"     # Retail Pro's supplier names (1 Dec 2026)
 AWST = dt.timezone(dt.timedelta(hours=8))
 STATES = ["NSW", "VIC", "QLD", "WA", "SA"]
 TITLE = "Payment Request - SC Inventory - International"
@@ -67,15 +68,16 @@ def effective_state(ln: dict, states: dict) -> dict:
 def vendor_names(cache: dict, manual: list[dict]) -> list[str]:
     """Who a line added by hand can be paid to: the forwarders / brokers, the
     international suppliers Cin7 has POs for, and every vendor used on such a
-    line before - one spelling each, Cin7's where there is one (Rizqi, 30 Oct:
-    the field took any text)."""
+    line before - one spelling each, Retail Pro's where it has the supplier
+    (Rizqi, 30 Oct: the field took any text; 1 Dec: one name per supplier)."""
     import re
+    rp = rp_namer()
     seen: dict[str, str] = {}
     pos = (cache.get("pos") or {}).values()
     names = ([(p.get("ship") or {}).get("forwarder") for p in pos] + [p.get("supplier") for p in pos]
              + [m.get("vendor") for m in manual])
     for name in names:
-        name = re.sub(r"\s+", " ", str(name or "")).strip()
+        name = rp(re.sub(r"\s+", " ", str(name or "")).strip())[0]
         key = re.sub(r"[^a-z0-9]", "", name.lower())
         if key and key not in seen:
             seen[key] = name
@@ -246,13 +248,50 @@ def build_payload() -> dict:
     }
 
 
+def rp_namer():
+    """payments.supplier_namer over Retail Pro's supplier list (rp_suppliers.json);
+    without the file every name is kept as it is."""
+    try:
+        rp = json.loads(RP_SUPPLIERS.read_text(encoding="utf-8")).get("suppliers") or []
+    except (OSError, ValueError):
+        rp = []
+    return P.supplier_namer(rp)
+
+
+def one_name_per_supplier(rows: list[dict]) -> list[dict]:
+    """Show every supplier and vendor under Retail Pro's name (Rizqi, 1 Dec 2026:
+    the supplier filter listed Kpower and Xiamen K-Power Trading Co Ltd, Watson
+    Gym Equipment and Watson Gym Equipment Ltd, ...). Display only: terms,
+    special arrangements and K-Life deposits were matched on Cin7's names before
+    this runs. The short and former names stay searchable (`supplier_aka`)."""
+    name = rp_namer()
+    for r in rows:
+        aka = set()
+
+        def one(v):
+            canon, short = name(v)
+            aka.update(x for x in (P.M._norm(v), short) if x and x != canon)
+            return canon
+        if r.get("suppliers") is not None:
+            r["suppliers"] = list(dict.fromkeys(one(x) for x in r["suppliers"] if x))
+            r["supplier"] = ", ".join(r["suppliers"])
+        else:
+            r["supplier"] = one(r.get("supplier"))
+        for k in ("vendor_entity", "vendor"):
+            if r.get(k):
+                r[k] = one(r[k])
+        r["supplier_aka"] = " ".join(sorted(aka))
+    return rows
+
+
 def merged(payload: dict, today: dt.date | None = None) -> tuple[list[dict], dict]:
     today = today or dt.datetime.now(AWST).date()
     lines = list(payload["auto_lines"]) + list(payload.get("archived_lines") or [])
-    return P.merge(lines, L.all_line_states(), L.all_manual(), today,
-                   payload["meta"].get("forecast_weeks", 4),
-                   payload.get("po_index") or {}, payload.get("branch_state") or {},
-                   payload.get("branch_name") or {}, payload["meta"].get("pay_weekdays"))
+    rows, when = P.merge(lines, L.all_line_states(), L.all_manual(), today,
+                         payload["meta"].get("forecast_weeks", 4),
+                         payload.get("po_index") or {}, payload.get("branch_state") or {},
+                         payload.get("branch_name") or {}, payload["meta"].get("pay_weekdays"))
+    return one_name_per_supplier(rows), when
 
 
 def filter_rows(rows: list[dict], state: str = "", segment: str = "",

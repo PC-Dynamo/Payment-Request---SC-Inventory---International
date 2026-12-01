@@ -378,7 +378,7 @@ function passBase(r){  // every filter except the Show window (KPI cards are win
   if(!between(r.etd,F.etdF,F.etdT))return false;
   if(!between(etaOf(r),F.etaF,F.etaT))return false;
   if(!between(r.acc_scheduled_date,F.accF,F.accT))return false;
-  if(F.q&&![r.po,r.vendor_entity,r.supplier,r.invoice_no,r.branch,r.pay_type,r.comment,r.container].join(" ").toLowerCase().includes(F.q.toLowerCase()))return false;
+  if(F.q&&![r.po,r.vendor_entity,r.supplier,r.supplier_aka,r.invoice_no,r.branch,r.pay_type,r.comment,r.container].join(" ").toLowerCase().includes(F.q.toLowerCase()))return false;
   return true;
 }
 // Picking a status or typing a search means "find those lines": it searches every
