@@ -549,8 +549,11 @@ def test_oct30():
                      "PO-2": {"supplier": "Zhejiang Elina Fitness Technology Co Ltd", "ship": {}}}}
     v = BR.vendor_names(cache, [{"vendor": "Zhejiang Elina Fitness Technology Co., Ltd"},
                                 {"vendor": "mainfreight"}, {"vendor": "Intenza"}, {"vendor": ""}])
-    check(v == ["Intenza", "Mainfreight", kl, "Zhejiang Elina Fitness Technology Co Ltd"],
-          f"one spelling per vendor, Cin7's first: {v}")
+    # From 1 Dec 2026 the spelling is Retail Pro's where it has the supplier
+    # (rp_suppliers.json: Intenza = Healthstream Taiwan Inc, K-Life = Xiamen New-Life).
+    check(v == ["Healthstream Taiwan Inc", "Mainfreight", "Xiamen New-Life Sport Co Ltd",
+                "Zhejiang Elina Fitness Technology Co Ltd"],
+          f"one spelling per vendor, Retail Pro's where it has one: {v}")
 
 
 def test_nov02():
@@ -868,11 +871,131 @@ def test_dec01():
     check(all(ln["currency"] == "USD" for ln in lines), "another supplier does not pick up Watson's arrangement")
 
 
+def test_dec01_names():
+    """1 Dec (Rizqi): one supplier name, Retail Pro's, in the register and its filter."""
+    import build_report as BR
+    rp = [{"name": "Xiamen K-Power Trading Co Ltd", "preferred_name": "Kpower"},
+          {"name": "Watson Gym Equipment Ltd", "preferred_name": "Watson"},
+          {"name": "Nantong Ironman Sporting Industrial Co Ltd", "preferred_name": "Iron Master"},
+          {"name": "Shandong Realleader Fitness Co., Ltd", "preferred_name": "Realleader"},
+          {"name": "Nantong Ruiming Supply Chain Co., Ltd.", "preferred_name": "Lancentfit"}]
+    name = P.supplier_namer(rp)
+    check(name("Kpower") == ("Xiamen K-Power Trading Co Ltd", "Kpower")
+          and name("Xiamen K-Power Trading Co Ltd")[0] == "Xiamen K-Power Trading Co Ltd",
+          "Cin7's Kpower and Retail Pro's Xiamen K-Power are one supplier, under Retail Pro's name")
+    check(name("Watson Gym Equipment")[0] == "Watson Gym Equipment Ltd"
+          and name("NANTONG RUIMING SUPPLY CHAIN CO.,LTD.")[0] == "Nantong Ruiming Supply Chain Co., Ltd."
+          and name("Real Leader")[0] == "Shandong Realleader Fitness Co., Ltd",
+          "spelling, case and spacing variants find the Retail Pro supplier")
+    check(name("Iron Master Commercial in Stock") == ("Iron Master Commercial in Stock", "")
+          and name("Ice Cargo") == ("Ice Cargo", ""),
+          "a different vendor that shares words, and a forwarder, keep their own names")
+    saved = BR.rp_namer
+    BR.rp_namer = lambda: name
+    try:
+        rows = BR.one_name_per_supplier([
+            {"source": "auto", "supplier": "Kpower", "vendor_entity": "Kpower", "vendor": "Kpower"},
+            {"source": "auto", "supplier": "Xiamen K-Power Trading Co Ltd", "vendor_entity": "Xiamen K-Power Trading Co Ltd"},
+            {"source": "manual", "supplier": "Kpower, Watson Gym Equipment", "suppliers": ["Kpower", "Watson Gym Equipment"],
+             "vendor_entity": "Ice Cargo", "vendor": "Ice Cargo"}])
+    finally:
+        BR.rp_namer = saved
+    check(rows[0]["supplier"] == rows[1]["supplier"] == "Xiamen K-Power Trading Co Ltd"
+          and rows[2]["suppliers"] == ["Xiamen K-Power Trading Co Ltd", "Watson Gym Equipment Ltd"]
+          and rows[2]["vendor_entity"] == "Ice Cargo" and "Kpower" in rows[0]["supplier_aka"],
+          "the register shows one name per supplier; the short name stays searchable")
+
+
+def test_dec14():
+    """14 Dec (Idelyn): the morning's Retail Pro ETA edits reached po-gateway's copy
+    after the 12:05 refresh, under their earlier edit times; the app kept 7 Dec's dates."""
+    import update_cache as U
+    import cin7_client as C
+
+    class Fake:
+        def paginate(self, endpoint, params):
+            assert "estimatedDeliveryDate" in params["fields"]
+            yield {"reference": "PO-137233", "estimatedDeliveryDate": "2026-12-29T04:00:00Z",
+                   "internalComments": "14 Dec 2026 9:51 am - Elrina Zhang\nAs per Ice Cargo update report 14 Dec,"
+                                       " ETA 26 Dec 2026 without buffer\n7 Dec 2026 10:13 am - Elrina Zhang\n"
+                                       "As per Ice Cargo update report 7 Dec, ETA 20 Dec 2026 without buffer\n"}
+    # As the 12:05 run left it: 7 Dec note, Cin7 ETA 23 Dec, and the PO not in the
+    # modified-since pull - so its Cin7 ETA would have stayed 23 Dec.
+    cache = {"meta": {}, "pos": {"PO-137233": {
+        "is_open": True, "eta_cin7": "2026-12-23",
+        "notes_eta": {"eta_port": "2026-12-20", "eta": "2026-12-20", "stamp": "2026-12-07T10:13",
+                      "etd": None, "cin7_base": "2026-12-23"}}}}
+    log = []
+    meta = U.read_notes(Fake(), cache, log)
+    row = cache["pos"]["PO-137233"]
+    check(row["eta_cin7"] == "2026-12-29" and meta["eta_caught_up"] == 1,
+          "the notes read brings Cin7's ETA up to date for every open PO")
+    check(row["notes_eta"]["eta_port"] == "2026-12-26" and row["notes_eta"]["cin7_base"] == "2026-12-29",
+          "the 14 Dec note gives the forwarder ETA, measured from Cin7's current ETA")
+    fd = P.forwarder_dates(row)
+    check(str(fd["eta_port"]) == "2026-12-26" and fd["shifted"] == 0 and str(fd["eta_cin7"]) == "2026-12-29",
+          "register: ETA (Forwarder) 26/12, ETA (CIN7) 29/12, not shifted")
+    check(U.WATERMARK_OVERLAP_H >= 48, "the modified-since pull re-reads days, not hours, behind the watermark")
+
+    class R:
+        def __init__(self, code, headers=None):
+            self.status_code, self.headers, self.text = code, headers or {}, "Calls are limited"
+        def json(self):
+            return [{"ok": 1}]
+    replies, waits = [R(429), R(429, {"Retry-After": "5"}), R(200)], []
+    saved = (C.requests.get, C.time.sleep)
+    C.requests.get = lambda *a, **k: replies.pop(0)
+    C.time.sleep = waits.append
+    try:
+        got = C.Cin7Client("u", "p", "https://x").get("Products")
+    finally:
+        C.requests.get, C.time.sleep = saved
+    check(got == [{"ok": 1}] and waits[0] >= 60 and waits[1] >= 4,
+          "HTTP 429 waits out Cin7's per-minute limit (Fri 11 Dec 08:05 refresh gave up after ~30 s)")
+
+
+def test_dec14_costs():
+    """14 Dec (Phoenix: Retail Pro for everything): cost USD from Retail Pro's product
+    cards through po-gateway; Cin7's costUSD, frozen at the cut-over, only where
+    Retail Pro has none - read once and kept, not on every refresh."""
+    import update_cache as U
+    import cin7_client as C
+
+    class Fake:
+        def __init__(self, rp):
+            self.rp, self.cin7_reads = rp, 0
+        def get(self, endpoint, params=None, retries=5):
+            assert endpoint == "RetailProProductCosts" and retries == 1
+            if self.rp is None:
+                raise C.Cin7Error("CIN7 GET RetailProProductCosts failed: HTTP 503")
+            return {"count": len(self.rp), "rows": self.rp}
+    saved = U.fetch_products_usd
+    def cin7(client):
+        client.cin7_reads += 1
+        return {"HG2100XP": 225.0, "OLD-ONLY": 50.0}
+    U.fetch_products_usd = cin7
+    try:
+        rows = [{"sku": "hg2100xp", "costUsd": "230.00"}, {"sku": "PPF-752", "costUsd": None},
+                {"sku": "0192", "costUsd": "0.00"}, {"sku": "NEW-RP", "costUsd": "12.5"}]
+        f, cache = Fake(rows), {"meta": {}}
+        costs, rp = U.usd_costs(f, cache)
+        check(costs == {"HG2100XP": 230.0, "OLD-ONLY": 50.0, "NEW-RP": 12.5} and f.cin7_reads == 1,
+              "Retail Pro's cost USD wins; Cin7's only for a code Retail Pro has none for; blank/0 is no cost")
+        costs, rp = U.usd_costs(f, cache)
+        check(f.cin7_reads == 1, "Cin7's frozen costUSD is read once and kept, not on every refresh")
+        f.rp = None
+        costs, rp = U.usd_costs(f, cache)
+        check(rp is None and costs == {"HG2100XP": 225.0, "OLD-ONLY": 50.0} and f.cin7_reads == 1,
+              "gateway route not there yet (503): the kept Cin7 costUSD, as before")
+    finally:
+        U.fetch_products_usd = saved
+
+
 def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
-               test_data):
+               test_dec01_names, test_dec14, test_dec14_costs, test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")

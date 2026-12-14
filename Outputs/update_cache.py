@@ -44,13 +44,18 @@ import delay_parse  # noqa: E402
 import masters as M  # noqa: E402
 import payments as P  # noqa: E402
 import sources as S  # noqa: E402
-from cin7_client import NOTE_FIELDS, PO_FIELDS, Cin7Client, fetch_products_usd  # noqa: E402
+from cin7_client import NOTE_FIELDS, PO_FIELDS, Cin7Client, fetch_products_usd, fetch_rp_costs_usd  # noqa: E402
 
 CACHE = HERE / "payment_cache.json"
 AWST = dt.timezone(dt.timedelta(hours=8))
 
 FULL_DAYS = 120                # receipts this recent are kept, to close open lines
-WATERMARK_OVERLAP_H = 2        # re-read a little behind the watermark; cheap, safe
+# Re-read behind the watermark (the newest modifiedDate seen). POs come through
+# po-gateway, whose Retail Pro copy is pulled every 4 h, and a Retail Pro edit
+# keeps its edit time as modifiedDate: on 14 Dec the 12:05 refresh got the
+# ~09:30 copy, and the 09:50-11:09 AWST edits arrived at 13:30 under their own
+# times. 3 days covers a weekend; it is one or two pages.
+WATERMARK_OVERLAP_H = 72
 USD_RECHECK_DAYS = 7
 RATIO_MIN, RATIO_MAX = 1.0, 4.0
 DEFAULT_RATIO = 1.8            # AUD:USD fallback when nothing better is known
@@ -173,8 +178,8 @@ def rollup(ref: str, lines: list[list], mst: dict, pins: dict,
     ratio_ok = ratio is not None and RATIO_MIN <= ratio <= RATIO_MAX
     if ratio_ok and aud_matched >= 0.5 * aud:
         usd_est = usd * (aud / aud_matched) if aud_matched else usd
-        src = ("Cin7 costUSD" if abs(aud - aud_matched) < 0.01
-               else f"Cin7 costUSD, scaled for {len(lines) - costed} uncosted line(s)")
+        src = ("cost USD" if abs(aud - aud_matched) < 0.01
+               else f"cost USD, scaled for {len(lines) - costed} uncosted line(s)")
     elif supplier_ratio:
         usd_est = aud / supplier_ratio
         src = f"estimated from supplier AUD:USD ratio {supplier_ratio:.2f}"
@@ -185,7 +190,7 @@ def rollup(ref: str, lines: list[list], mst: dict, pins: dict,
         "value_aud": round(aud, 2),
         "value_usd": round(usd_est, 2),
         "usd_source": src,
-        "usd_exact": src == "Cin7 costUSD",
+        "usd_exact": src == "cost USD",
         "aud_usd_ratio": round(ratio, 3) if ratio else None,
         "usd_coverage": round(costed / len(lines), 3) if lines else 0.0,
         "value_commercial": round(comm, 2),
@@ -273,28 +278,60 @@ def cin7_base(prev: dict, note: dict, eta_cin7: str | None) -> str | None:
     return prev["cin7_base"]
 
 
+def usd_costs(client: Cin7Client, cache: dict) -> tuple[dict[str, float], dict[str, float] | None]:
+    """({code: cost USD}, Retail Pro's own or None). Retail Pro's product card
+    wins; Cin7's costUSD (frozen at the 26 Nov cut-over, kept in the cache)
+    only for a code Retail Pro has none for."""
+    rp_costs = fetch_rp_costs_usd(client)
+    frozen = cache.get("cin7_usd_frozen")
+    if not frozen or rp_costs is None:
+        # No Retail Pro answer: Cin7 as before (read again after USD_RECHECK_DAYS).
+        last = cache.get("meta", {}).get("products_fetched_utc")
+        due = not frozen
+        if last and not due:
+            try:
+                due = (dt.datetime.now(dt.timezone.utc)
+                       - dt.datetime.fromisoformat(last)).days >= USD_RECHECK_DAYS
+            except ValueError:
+                due = True
+        if due:
+            frozen = fetch_products_usd(client)
+            cache["cin7_usd_frozen"] = frozen
+            cache.setdefault("meta", {})["products_fetched_utc"] = dt.datetime.now(dt.timezone.utc).isoformat(
+                timespec="seconds")
+    return {**(frozen or {}), **(rp_costs or {})}, rp_costs
+
+
 def read_notes(client: Cin7Client, cache: dict, log: list[str]) -> dict:
     """Re-read the notes of every open PO (one light call per 250 POs). On a Cin7
     error the last reading is kept and the run carries on."""
     meta = {"status": "ok", "read_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     try:
-        got = {po.get("reference") or str(po.get("id")): po.get("internalComments")
+        got = {po.get("reference") or str(po.get("id")): po
                for po in client.paginate("PurchaseOrders", {"where": "fullyReceivedDate IS NULL",
                                                             "fields": NOTE_FIELDS})}
     except Exception as exc:  # noqa: BLE001 - keep the last reading
         log.append(f"notes: NOT read ({exc}) - kept the last reading")
         return {**(cache.get("meta", {}).get("notes") or {}), "status": f"failed: {exc}"}
-    n = 0
+    n = moved = 0
     for ref, row in cache["pos"].items():
         if ref in got:
-            note = notes_eta(got[ref])
+            po = got[ref]
+            # Cin7's ETA as it is now, before the note's base is set from it: a
+            # stale one would make a later catch-up look like a move.
+            eta = _iso(po.get("estimatedDeliveryDate"))
+            if eta and eta != row.get("eta_cin7"):
+                row["eta_cin7"] = eta
+                moved += 1
+            note = notes_eta(po.get("internalComments"))
             note["cin7_base"] = cin7_base(row.get("notes_eta") or {}, note, row.get("eta_cin7"))
             row["notes_eta"] = note
             n += 1
     with_eta = sum(1 for r in cache["pos"].values()
                    if r.get("is_open") and (r.get("notes_eta") or {}).get("eta_port"))
-    log.append(f"notes: read {len(got)} open POs, {n} cached; {with_eta} open POs have a forwarder ETA")
-    return {**meta, "pos": n, "with_eta": with_eta}
+    log.append(f"notes: read {len(got)} open POs, {n} cached; {with_eta} open POs have a forwarder ETA;"
+               f" {moved} Cin7 ETAs the modified-since pull had missed")
+    return {**meta, "pos": n, "with_eta": with_eta, "eta_caught_up": moved}
 
 
 def _is_international(row: dict) -> bool:
@@ -395,38 +432,27 @@ def run(full: bool = False, refresh_terms: bool = False) -> dict:
     if stale:
         log.append(f"pruned {len(stale)} POs received before {cutoff} or voided")
 
-    # ---- USD pins: Products is the heaviest call, so only when it can matter
+    # ---- USD pins. From 14 Dec 2026 the cost USD is Retail Pro's product card's
+    # (po-gateway RetailProProductCosts, one light call, every run); Cin7's
+    # costUSD only for a code Retail Pro has none for. Cin7's Products froze at
+    # the 26 Nov cut-over, so it is read once and kept (cin7_usd_frozen), not
+    # on every run: that read hit Cin7's rate limit on Fri 11 Dec (HTTP 429).
     pins = cache.setdefault("usd_pins", {})
-    misses = set(cache.get("usd_misses", []))
-    last = cache.get("meta", {}).get("products_fetched_utc")
-    stale_products = True
-    if last:
-        try:
-            stale_products = (dt.datetime.now(dt.timezone.utc)
-                              - dt.datetime.fromisoformat(last)).days >= USD_RECHECK_DAYS
-        except ValueError:
-            pass
-    need = {(ref, ln[0].upper()) for ref, row in cache["pos"].items() if row["is_open"]
-            for ln in row.get("lines") or []
-            if ln[0] and f"{ref}|{ln[0].upper()}" not in pins and ln[0].upper() not in misses}
-    if need or stale_products:
-        costs = fetch_products_usd(client)
-        cache["meta"]["products_fetched_utc"] = dt.datetime.now(dt.timezone.utc).isoformat(
-            timespec="seconds")
-        newly = 0
-        for ref, row in cache["pos"].items():
-            for ln in row.get("lines") or []:
-                key = ln[0].upper()
-                if key and f"{ref}|{key}" not in pins and costs.get(key):
-                    pins[f"{ref}|{key}"] = costs[key]
-                    newly += 1
-        codes = {ln[0].upper() for row in cache["pos"].values()
-                 for ln in row.get("lines") or [] if ln[0]}
-        cache["usd_misses"] = sorted(c for c in codes if not costs.get(c))
-        log.append(f"products: {len(costs)} USD costs read, {newly} lines pinned, "
-                   f"{len(cache['usd_misses'])} SKUs with no USD cost")
-    else:
-        log.append("products: skipped - every open line is pinned or known uncosted")
+    costs, rp_costs = usd_costs(client, cache)
+    from_rp = len(rp_costs or {})
+    newly = 0
+    for ref, row in cache["pos"].items():
+        for ln in row.get("lines") or []:
+            key = ln[0].upper()
+            if key and f"{ref}|{key}" not in pins and costs.get(key):
+                pins[f"{ref}|{key}"] = costs[key]
+                newly += 1
+    codes = {ln[0].upper() for row in cache["pos"].values()
+             for ln in row.get("lines") or [] if ln[0]}
+    cache["usd_misses"] = sorted(c for c in codes if not costs.get(c))
+    log.append(f"products: {len(costs)} USD costs ({from_rp} Retail Pro"
+               f"{'' if rp_costs is not None else ' - NOT READ, Cin7 only'}), {newly} lines pinned, "
+               f"{len(cache['usd_misses'])} SKUs with no USD cost")
     # Pins of pruned POs are dead weight.
     live = set(cache["pos"])
     cache["usd_pins"] = {k: v for k, v in pins.items() if k.split("|", 1)[0] in live}

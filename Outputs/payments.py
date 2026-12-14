@@ -144,6 +144,48 @@ def by_supplier(table: dict):
     return get
 
 
+def supplier_namer(rp_suppliers: list[dict]):
+    """One name per supplier: Retail Pro's (Rizqi, 1 Dec 2026: "standardize
+    using one name as per Retail Pro").
+
+    Since the 27 Nov cutover Retail Pro raises the Cin7 POs, under its supplier
+    names ("Xiamen K-Power Trading Co Ltd"); the older POs and the team's typed
+    entries carry Cin7's ("Kpower"), so the register listed each supplier twice.
+    An older spelling is matched to Retail Pro's name or short name: the same
+    name ignoring case, spaces and punctuation, or the terms book's word match
+    when every distinctive word of it belongs to that supplier ("Iron Master
+    Commercial in Stock" is not Iron Master's factory). Anything else - the
+    forwarders, a supplier Retail Pro does not have - keeps its own name.
+    -> name(str) -> (Retail Pro name or the name itself, Retail Pro short name or "")"""
+    exact, words, short, rows = {}, {}, {}, []
+    compact = lambda v: re.sub(r"[^a-z0-9]", "", str(v or "").lower())  # noqa: E731
+    for sp in rp_suppliers or []:
+        canon = M._norm(sp.get("name"))
+        if not canon:
+            continue
+        short[canon] = M._norm(sp.get("preferred_name"))
+        words[canon] = set()
+        for alias in (canon, short[canon]):
+            if alias:
+                exact[M._key(alias)] = exact[compact(alias)] = canon
+                words[canon] |= set(T._tokens(alias))
+                rows.append({"supplier_name": alias, "rp": canon})
+    book = T.TermsBook(rows)
+    memo: dict[str, tuple[str, str]] = {}
+
+    def name(v):
+        v = M._norm(v)
+        if v not in memo:
+            canon = exact.get(M._key(v)) or exact.get(compact(v))
+            if not canon and v:
+                row = book.match(v)
+                if row and set(T._tokens(v)) <= words[row["rp"]]:
+                    canon = row["rp"]
+            memo[v] = (canon, short[canon]) if canon else (v, "")
+        return memo[v]
+    return name
+
+
 def weekdays_for(currency: str | None, pay_weekdays: dict | None = None) -> tuple:
     table = pay_weekdays or PAY_WEEKDAYS
     return tuple(table.get((currency or "USD").upper(), table.get("USD", DEFAULT_PAY_WEEKDAYS)))
