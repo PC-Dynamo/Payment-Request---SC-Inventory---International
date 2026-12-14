@@ -907,8 +907,8 @@ def test_dec01_names():
 
 
 def test_dec14():
-    """14 Dec (Idelyn): Retail Pro wrote the morning's ETA edits to Cin7 after the
-    12:05 refresh, stamped with the earlier edit times; the app kept 7 Dec's dates."""
+    """14 Dec (Idelyn): the morning's Retail Pro ETA edits reached po-gateway's copy
+    after the 12:05 refresh, under their earlier edit times; the app kept 7 Dec's dates."""
     import update_cache as U
     import cin7_client as C
 

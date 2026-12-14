@@ -112,7 +112,7 @@ PO_FIELDS = (
 # The Order Department logs each forwarder ETA in the PO's notes; read them for
 # every open PO at each refresh (a light call: no line items). Cin7's ETA comes
 # with them, so it is current too even when a PO was missed by the modified-since
-# pull (Retail Pro wrote 14 Dec edits to Cin7 hours late - Idelyn, 14 Dec 2026).
+# pull (po-gateway's Retail Pro copy is up to 4 h old - Idelyn, 14 Dec 2026).
 NOTE_FIELDS = "id,reference,modifiedDate,estimatedDeliveryDate,internalComments"
 
 

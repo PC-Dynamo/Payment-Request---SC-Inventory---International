@@ -50,10 +50,11 @@ CACHE = HERE / "payment_cache.json"
 AWST = dt.timezone(dt.timedelta(hours=8))
 
 FULL_DAYS = 120                # receipts this recent are kept, to close open lines
-# Re-read behind the watermark (the newest modifiedDate seen). Retail Pro writes
-# its edits to Cin7 late but stamped with the edit's time: on 14 Dec the 12:05
-# refresh saw nothing after 09:18 AWST, and the 09:50-11:09 edits arrived later
-# under those times. 3 days covers a weekend; it is one or two pages.
+# Re-read behind the watermark (the newest modifiedDate seen). POs come through
+# po-gateway, whose Retail Pro copy is pulled every 4 h, and a Retail Pro edit
+# keeps its edit time as modifiedDate: on 14 Dec the 12:05 refresh got the
+# ~09:30 copy, and the 09:50-11:09 AWST edits arrived at 13:30 under their own
+# times. 3 days covers a weekend; it is one or two pages.
 WATERMARK_OVERLAP_H = 72
 USD_RECHECK_DAYS = 7
 RATIO_MIN, RATIO_MAX = 1.0, 4.0
