@@ -954,11 +954,48 @@ def test_dec14():
           "HTTP 429 waits out Cin7's per-minute limit (Fri 11 Dec 08:05 refresh gave up after ~30 s)")
 
 
+def test_dec14_costs():
+    """14 Dec (Phoenix: Retail Pro for everything): cost USD from Retail Pro's product
+    cards through po-gateway; Cin7's costUSD, frozen at the cut-over, only where
+    Retail Pro has none - read once and kept, not on every refresh."""
+    import update_cache as U
+    import cin7_client as C
+
+    class Fake:
+        def __init__(self, rp):
+            self.rp, self.cin7_reads = rp, 0
+        def get(self, endpoint, params=None, retries=5):
+            assert endpoint == "RetailProProductCosts" and retries == 1
+            if self.rp is None:
+                raise C.Cin7Error("CIN7 GET RetailProProductCosts failed: HTTP 503")
+            return {"count": len(self.rp), "rows": self.rp}
+    saved = U.fetch_products_usd
+    def cin7(client):
+        client.cin7_reads += 1
+        return {"HG2100XP": 225.0, "OLD-ONLY": 50.0}
+    U.fetch_products_usd = cin7
+    try:
+        rows = [{"sku": "hg2100xp", "costUsd": "230.00"}, {"sku": "PPF-752", "costUsd": None},
+                {"sku": "0192", "costUsd": "0.00"}, {"sku": "NEW-RP", "costUsd": "12.5"}]
+        f, cache = Fake(rows), {"meta": {}}
+        costs, rp = U.usd_costs(f, cache)
+        check(costs == {"HG2100XP": 230.0, "OLD-ONLY": 50.0, "NEW-RP": 12.5} and f.cin7_reads == 1,
+              "Retail Pro's cost USD wins; Cin7's only for a code Retail Pro has none for; blank/0 is no cost")
+        costs, rp = U.usd_costs(f, cache)
+        check(f.cin7_reads == 1, "Cin7's frozen costUSD is read once and kept, not on every refresh")
+        f.rp = None
+        costs, rp = U.usd_costs(f, cache)
+        check(rp is None and costs == {"HG2100XP": 225.0, "OLD-ONLY": 50.0} and f.cin7_reads == 1,
+              "gateway route not there yet (503): the kept Cin7 costUSD, as before")
+    finally:
+        U.fetch_products_usd = saved
+
+
 def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
-               test_dec01_names, test_dec14, test_data):
+               test_dec01_names, test_dec14, test_dec14_costs, test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")

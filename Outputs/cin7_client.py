@@ -123,6 +123,30 @@ def fetch_purchase_orders(client: Cin7Client, where: str) -> list[dict]:
             if not p.get("isVoid")]
 
 
+def fetch_rp_costs_usd(client: Cin7Client) -> dict[str, float] | None:
+    """{code (upper): Cost USD} from Retail Pro's product cards, through po-gateway's
+    RetailProProductCosts (14 Dec 2026), or None when it cannot answer (direct
+    Cin7, or the route has no copy yet: 503) - the caller then uses Cin7's costUSD.
+    Cin7's Products froze at the 26 Nov cut-over; a code made or re-costed in
+    Retail Pro since is only right here."""
+    try:
+        doc = client.get("RetailProProductCosts", retries=1)
+    except Cin7Error:
+        return None
+    if not isinstance(doc, dict) or not isinstance(doc.get("rows"), list):
+        return None
+    out: dict[str, float] = {}
+    for r in doc["rows"]:
+        code, usd = (r.get("sku") or "").strip().upper(), r.get("costUsd")
+        try:
+            usd = float(usd) if usd is not None else 0.0
+        except (TypeError, ValueError):
+            usd = 0.0
+        if code and usd > 0:
+            out[code] = usd
+    return out
+
+
 def fetch_products_usd(client: Cin7Client) -> dict[str, float]:
     """{product option code (upper): costUSD}. costUSD is a LIVE field, so the
     cache pins it per PO+SKU at first sighting (see update_cache.py)."""

@@ -44,7 +44,7 @@ import delay_parse  # noqa: E402
 import masters as M  # noqa: E402
 import payments as P  # noqa: E402
 import sources as S  # noqa: E402
-from cin7_client import NOTE_FIELDS, PO_FIELDS, Cin7Client, fetch_products_usd  # noqa: E402
+from cin7_client import NOTE_FIELDS, PO_FIELDS, Cin7Client, fetch_products_usd, fetch_rp_costs_usd  # noqa: E402
 
 CACHE = HERE / "payment_cache.json"
 AWST = dt.timezone(dt.timedelta(hours=8))
@@ -178,8 +178,8 @@ def rollup(ref: str, lines: list[list], mst: dict, pins: dict,
     ratio_ok = ratio is not None and RATIO_MIN <= ratio <= RATIO_MAX
     if ratio_ok and aud_matched >= 0.5 * aud:
         usd_est = usd * (aud / aud_matched) if aud_matched else usd
-        src = ("Cin7 costUSD" if abs(aud - aud_matched) < 0.01
-               else f"Cin7 costUSD, scaled for {len(lines) - costed} uncosted line(s)")
+        src = ("cost USD" if abs(aud - aud_matched) < 0.01
+               else f"cost USD, scaled for {len(lines) - costed} uncosted line(s)")
     elif supplier_ratio:
         usd_est = aud / supplier_ratio
         src = f"estimated from supplier AUD:USD ratio {supplier_ratio:.2f}"
@@ -190,7 +190,7 @@ def rollup(ref: str, lines: list[list], mst: dict, pins: dict,
         "value_aud": round(aud, 2),
         "value_usd": round(usd_est, 2),
         "usd_source": src,
-        "usd_exact": src == "Cin7 costUSD",
+        "usd_exact": src == "cost USD",
         "aud_usd_ratio": round(ratio, 3) if ratio else None,
         "usd_coverage": round(costed / len(lines), 3) if lines else 0.0,
         "value_commercial": round(comm, 2),
@@ -276,6 +276,30 @@ def cin7_base(prev: dict, note: dict, eta_cin7: str | None) -> str | None:
     if set_eta and cur and abs((cur - set_eta).days) <= P.NOTE_ETA_SLACK_DAYS:
         return eta_cin7
     return prev["cin7_base"]
+
+
+def usd_costs(client: Cin7Client, cache: dict) -> tuple[dict[str, float], dict[str, float] | None]:
+    """({code: cost USD}, Retail Pro's own or None). Retail Pro's product card
+    wins; Cin7's costUSD (frozen at the 26 Nov cut-over, kept in the cache)
+    only for a code Retail Pro has none for."""
+    rp_costs = fetch_rp_costs_usd(client)
+    frozen = cache.get("cin7_usd_frozen")
+    if not frozen or rp_costs is None:
+        # No Retail Pro answer: Cin7 as before (read again after USD_RECHECK_DAYS).
+        last = cache.get("meta", {}).get("products_fetched_utc")
+        due = not frozen
+        if last and not due:
+            try:
+                due = (dt.datetime.now(dt.timezone.utc)
+                       - dt.datetime.fromisoformat(last)).days >= USD_RECHECK_DAYS
+            except ValueError:
+                due = True
+        if due:
+            frozen = fetch_products_usd(client)
+            cache["cin7_usd_frozen"] = frozen
+            cache.setdefault("meta", {})["products_fetched_utc"] = dt.datetime.now(dt.timezone.utc).isoformat(
+                timespec="seconds")
+    return {**(frozen or {}), **(rp_costs or {})}, rp_costs
 
 
 def read_notes(client: Cin7Client, cache: dict, log: list[str]) -> dict:
@@ -408,38 +432,27 @@ def run(full: bool = False, refresh_terms: bool = False) -> dict:
     if stale:
         log.append(f"pruned {len(stale)} POs received before {cutoff} or voided")
 
-    # ---- USD pins: Products is the heaviest call, so only when it can matter
+    # ---- USD pins. From 14 Dec 2026 the cost USD is Retail Pro's product card's
+    # (po-gateway RetailProProductCosts, one light call, every run); Cin7's
+    # costUSD only for a code Retail Pro has none for. Cin7's Products froze at
+    # the 26 Nov cut-over, so it is read once and kept (cin7_usd_frozen), not
+    # on every run: that read hit Cin7's rate limit on Fri 11 Dec (HTTP 429).
     pins = cache.setdefault("usd_pins", {})
-    misses = set(cache.get("usd_misses", []))
-    last = cache.get("meta", {}).get("products_fetched_utc")
-    stale_products = True
-    if last:
-        try:
-            stale_products = (dt.datetime.now(dt.timezone.utc)
-                              - dt.datetime.fromisoformat(last)).days >= USD_RECHECK_DAYS
-        except ValueError:
-            pass
-    need = {(ref, ln[0].upper()) for ref, row in cache["pos"].items() if row["is_open"]
-            for ln in row.get("lines") or []
-            if ln[0] and f"{ref}|{ln[0].upper()}" not in pins and ln[0].upper() not in misses}
-    if need or stale_products:
-        costs = fetch_products_usd(client)
-        cache["meta"]["products_fetched_utc"] = dt.datetime.now(dt.timezone.utc).isoformat(
-            timespec="seconds")
-        newly = 0
-        for ref, row in cache["pos"].items():
-            for ln in row.get("lines") or []:
-                key = ln[0].upper()
-                if key and f"{ref}|{key}" not in pins and costs.get(key):
-                    pins[f"{ref}|{key}"] = costs[key]
-                    newly += 1
-        codes = {ln[0].upper() for row in cache["pos"].values()
-                 for ln in row.get("lines") or [] if ln[0]}
-        cache["usd_misses"] = sorted(c for c in codes if not costs.get(c))
-        log.append(f"products: {len(costs)} USD costs read, {newly} lines pinned, "
-                   f"{len(cache['usd_misses'])} SKUs with no USD cost")
-    else:
-        log.append("products: skipped - every open line is pinned or known uncosted")
+    costs, rp_costs = usd_costs(client, cache)
+    from_rp = len(rp_costs or {})
+    newly = 0
+    for ref, row in cache["pos"].items():
+        for ln in row.get("lines") or []:
+            key = ln[0].upper()
+            if key and f"{ref}|{key}" not in pins and costs.get(key):
+                pins[f"{ref}|{key}"] = costs[key]
+                newly += 1
+    codes = {ln[0].upper() for row in cache["pos"].values()
+             for ln in row.get("lines") or [] if ln[0]}
+    cache["usd_misses"] = sorted(c for c in codes if not costs.get(c))
+    log.append(f"products: {len(costs)} USD costs ({from_rp} Retail Pro"
+               f"{'' if rp_costs is not None else ' - NOT READ, Cin7 only'}), {newly} lines pinned, "
+               f"{len(cache['usd_misses'])} SKUs with no USD cost")
     # Pins of pruned POs are dead weight.
     live = set(cache["pos"])
     cache["usd_pins"] = {k: v for k, v in pins.items() if k.split("|", 1)[0] in live}
