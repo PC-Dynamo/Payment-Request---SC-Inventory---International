@@ -50,7 +50,11 @@ CACHE = HERE / "payment_cache.json"
 AWST = dt.timezone(dt.timedelta(hours=8))
 
 FULL_DAYS = 120                # receipts this recent are kept, to close open lines
-WATERMARK_OVERLAP_H = 2        # re-read a little behind the watermark; cheap, safe
+# Re-read behind the watermark (the newest modifiedDate seen). Retail Pro writes
+# its edits to Cin7 late but stamped with the edit's time: on 14 Dec the 12:05
+# refresh saw nothing after 09:18 AWST, and the 09:50-11:09 edits arrived later
+# under those times. 3 days covers a weekend; it is one or two pages.
+WATERMARK_OVERLAP_H = 72
 USD_RECHECK_DAYS = 7
 RATIO_MIN, RATIO_MAX = 1.0, 4.0
 DEFAULT_RATIO = 1.8            # AUD:USD fallback when nothing better is known
@@ -278,23 +282,31 @@ def read_notes(client: Cin7Client, cache: dict, log: list[str]) -> dict:
     error the last reading is kept and the run carries on."""
     meta = {"status": "ok", "read_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     try:
-        got = {po.get("reference") or str(po.get("id")): po.get("internalComments")
+        got = {po.get("reference") or str(po.get("id")): po
                for po in client.paginate("PurchaseOrders", {"where": "fullyReceivedDate IS NULL",
                                                             "fields": NOTE_FIELDS})}
     except Exception as exc:  # noqa: BLE001 - keep the last reading
         log.append(f"notes: NOT read ({exc}) - kept the last reading")
         return {**(cache.get("meta", {}).get("notes") or {}), "status": f"failed: {exc}"}
-    n = 0
+    n = moved = 0
     for ref, row in cache["pos"].items():
         if ref in got:
-            note = notes_eta(got[ref])
+            po = got[ref]
+            # Cin7's ETA as it is now, before the note's base is set from it: a
+            # stale one would make a later catch-up look like a move.
+            eta = _iso(po.get("estimatedDeliveryDate"))
+            if eta and eta != row.get("eta_cin7"):
+                row["eta_cin7"] = eta
+                moved += 1
+            note = notes_eta(po.get("internalComments"))
             note["cin7_base"] = cin7_base(row.get("notes_eta") or {}, note, row.get("eta_cin7"))
             row["notes_eta"] = note
             n += 1
     with_eta = sum(1 for r in cache["pos"].values()
                    if r.get("is_open") and (r.get("notes_eta") or {}).get("eta_port"))
-    log.append(f"notes: read {len(got)} open POs, {n} cached; {with_eta} open POs have a forwarder ETA")
-    return {**meta, "pos": n, "with_eta": with_eta}
+    log.append(f"notes: read {len(got)} open POs, {n} cached; {with_eta} open POs have a forwarder ETA;"
+               f" {moved} Cin7 ETAs the modified-since pull had missed")
+    return {**meta, "pos": n, "with_eta": with_eta, "eta_caught_up": moved}
 
 
 def _is_international(row: dict) -> bool:

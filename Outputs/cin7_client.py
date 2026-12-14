@@ -27,6 +27,14 @@ class Cin7Error(RuntimeError):
     pass
 
 
+def _retry_after(r) -> float:
+    """Seconds to wait after HTTP 429: Retry-After if Cin7 sends it, else 61."""
+    try:
+        return min(max(float(r.headers.get("Retry-After") or 61), 1.0), 300.0)
+    except ValueError:
+        return 61.0
+
+
 class Cin7Client:
     def __init__(self, username: str | None = None, password: str | None = None,
                  base_url: str | None = None, timeout: int = 120):
@@ -49,6 +57,13 @@ class Cin7Client:
                 # 429 and 5xx are worth retrying; other 4xx are our own fault
                 if r.status_code < 500 and r.status_code != 429:
                     break
+                if r.status_code == 429:
+                    # Cin7 allows 60 calls a minute, shared with Retail Pro's
+                    # write-back and po-gateway: wait the minute out. The Fri 11 Dec
+                    # 08:05 refresh gave up after ~30 s of doubling waits.
+                    time.sleep(max(delay, _retry_after(r)))
+                    delay *= 2
+                    continue
             except requests.RequestException as exc:
                 last = str(exc)
             time.sleep(delay)
@@ -95,8 +110,10 @@ PO_FIELDS = (
 
 
 # The Order Department logs each forwarder ETA in the PO's notes; read them for
-# every open PO at each refresh (a light call: no line items).
-NOTE_FIELDS = "id,reference,modifiedDate,internalComments"
+# every open PO at each refresh (a light call: no line items). Cin7's ETA comes
+# with them, so it is current too even when a PO was missed by the modified-since
+# pull (Retail Pro wrote 14 Dec edits to Cin7 hours late - Idelyn, 14 Dec 2026).
+NOTE_FIELDS = "id,reference,modifiedDate,estimatedDeliveryDate,internalComments"
 
 
 def fetch_purchase_orders(client: Cin7Client, where: str) -> list[dict]:

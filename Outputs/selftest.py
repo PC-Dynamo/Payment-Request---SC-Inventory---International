@@ -906,11 +906,59 @@ def test_dec01_names():
           "the register shows one name per supplier; the short name stays searchable")
 
 
+def test_dec14():
+    """14 Dec (Idelyn): Retail Pro wrote the morning's ETA edits to Cin7 after the
+    12:05 refresh, stamped with the earlier edit times; the app kept 7 Dec's dates."""
+    import update_cache as U
+    import cin7_client as C
+
+    class Fake:
+        def paginate(self, endpoint, params):
+            assert "estimatedDeliveryDate" in params["fields"]
+            yield {"reference": "PO-137233", "estimatedDeliveryDate": "2026-12-29T04:00:00Z",
+                   "internalComments": "14 Dec 2026 9:51 am - Elrina Zhang\nAs per Ice Cargo update report 14 Dec,"
+                                       " ETA 26 Dec 2026 without buffer\n7 Dec 2026 10:13 am - Elrina Zhang\n"
+                                       "As per Ice Cargo update report 7 Dec, ETA 20 Dec 2026 without buffer\n"}
+    # As the 12:05 run left it: 7 Dec note, Cin7 ETA 23 Dec, and the PO not in the
+    # modified-since pull - so its Cin7 ETA would have stayed 23 Dec.
+    cache = {"meta": {}, "pos": {"PO-137233": {
+        "is_open": True, "eta_cin7": "2026-12-23",
+        "notes_eta": {"eta_port": "2026-12-20", "eta": "2026-12-20", "stamp": "2026-12-07T10:13",
+                      "etd": None, "cin7_base": "2026-12-23"}}}}
+    log = []
+    meta = U.read_notes(Fake(), cache, log)
+    row = cache["pos"]["PO-137233"]
+    check(row["eta_cin7"] == "2026-12-29" and meta["eta_caught_up"] == 1,
+          "the notes read brings Cin7's ETA up to date for every open PO")
+    check(row["notes_eta"]["eta_port"] == "2026-12-26" and row["notes_eta"]["cin7_base"] == "2026-12-29",
+          "the 14 Dec note gives the forwarder ETA, measured from Cin7's current ETA")
+    fd = P.forwarder_dates(row)
+    check(str(fd["eta_port"]) == "2026-12-26" and fd["shifted"] == 0 and str(fd["eta_cin7"]) == "2026-12-29",
+          "register: ETA (Forwarder) 26/12, ETA (CIN7) 29/12, not shifted")
+    check(U.WATERMARK_OVERLAP_H >= 48, "the modified-since pull re-reads days, not hours, behind the watermark")
+
+    class R:
+        def __init__(self, code, headers=None):
+            self.status_code, self.headers, self.text = code, headers or {}, "Calls are limited"
+        def json(self):
+            return [{"ok": 1}]
+    replies, waits = [R(429), R(429, {"Retry-After": "5"}), R(200)], []
+    saved = (C.requests.get, C.time.sleep)
+    C.requests.get = lambda *a, **k: replies.pop(0)
+    C.time.sleep = waits.append
+    try:
+        got = C.Cin7Client("u", "p", "https://x").get("Products")
+    finally:
+        C.requests.get, C.time.sleep = saved
+    check(got == [{"ok": 1}] and waits[0] >= 60 and waits[1] >= 4,
+          "HTTP 429 waits out Cin7's per-minute limit (Fri 11 Dec 08:05 refresh gave up after ~30 s)")
+
+
 def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
-               test_dec01_names, test_data):
+               test_dec01_names, test_dec14, test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")
