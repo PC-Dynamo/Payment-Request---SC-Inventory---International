@@ -12,6 +12,12 @@
 #   5 0 * * 5  /srv/team/sc/payment-request/refresh-payment.sh
 #   5 4 * * 1  /srv/team/sc/payment-request/refresh-payment.sh
 #
+# POs come through po-gateway, which serves Retail Pro's purchase orders from a copy
+# it pulls every 4 hours. Before reading, ask it for Retail Pro's latest
+# (run-sync.sh rp-now): on 14 Dec 2026 the 12:05 refresh got the ~09:30 copy and
+# showed 7 Dec forwarder ETAs on three POs Elrina had updated at 09:50-10:44
+# (Idelyn). If that pull fails, the refresh carries on with the copy there is.
+#
 # Payment terms are re-read from master-data on the Monday run (weekly).
 # Verifies the payload actually moved rather than trusting the exit code.
 set -uo pipefail
@@ -29,6 +35,14 @@ BEFORE=$(stat -c %Y Outputs/report_payload.json 2>/dev/null || echo 0)
 mkdir -p backup
 docker exec "$C" python -c "import sqlite3; s=sqlite3.connect('/app/Outputs/ledger.db'); d=sqlite3.connect('/app/Outputs/ledger.backup.tmp'); s.backup(d); d.close(); s.close()"   && mv -f Outputs/ledger.backup.tmp "backup/ledger_$(TZ=Australia/Perth date +%Y-%m-%d_%H%M).db"   && say "ok: ledger backup" || say "WARNING: ledger backup failed"
 ls -1t backup/ledger_*.db 2>/dev/null | tail -n +61 | xargs -r rm -f
+
+GATEWAY_SYNC=${GATEWAY_SYNC:-/srv/team/sc/po-gateway/run-sync.sh}
+if [ -x "$GATEWAY_SYNC" ]; then
+  if "$GATEWAY_SYNC" rp-now; then say "ok: Retail Pro pulled now (po-gateway rp-now)"
+  else say "WARNING: po-gateway rp-now failed - reading the gateway's last Retail Pro copy"; fi
+else
+  say "WARNING: $GATEWAY_SYNC not found - reading the gateway's last Retail Pro copy"
+fi
 
 TERMS=""
 [ "$(TZ=Australia/Perth date +%u)" = "1" ] && TERMS="--refresh-terms"
