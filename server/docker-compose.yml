@@ -23,7 +23,7 @@ services:
       # Sibling caches, read-only: ETA to port, and supplier payment terms.
       - /srv/team/sc/shipment-schedule/Outputs:/app/ext/shipment-schedule:ro
       - /srv/team/sc/master-data/data/cache:/app/ext/master-data:ro
-      # Microsoft Graph creds, to refresh the Supplier and Branch master from SharePoint.
+      # Microsoft Graph creds, for the OneDrive upload and the payment request workbook (the master comes from Retail Pro).
       - /srv/team/sc/secrets:/app/secrets:ro
     labels:
       autoheal: "true"
