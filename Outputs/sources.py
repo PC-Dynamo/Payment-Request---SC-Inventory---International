@@ -125,7 +125,11 @@ def sync_payment_terms(force: bool = False) -> dict:
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
     payload = {"fetched_utc": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
                "snapshot_generated": snap.get("generated"), "source": how,
-               "payment_terms": terms, "suppliers": suppliers}
+               "payment_terms": terms, "suppliers": suppliers,
+               # every name a supplier is written under -> the name its terms are filed under
+               "aliases": {r["entity_name"]: r["preferred_name"]
+                           for r in tables.get("supplier_alias") or []
+                           if r.get("entity_name") and r.get("preferred_name")}}
     tmp = TERMS_CACHE.with_suffix(".tmp")
     tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
     tmp.replace(TERMS_CACHE)

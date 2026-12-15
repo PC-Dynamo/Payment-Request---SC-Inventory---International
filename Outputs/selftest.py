@@ -428,6 +428,17 @@ def test_oct26():
     check(rows[0]["paid_currency"] is None and rows[0]["paid_amount_aud"] is None, "nothing paid, nothing shown")
 
 
+def test_dec15():
+    """15 Dec: terms are filed under Retail Pro's supplier names, so an old link may point at
+    a spelling that is itself another name now."""
+    kl = "Xiamen K-Life Sport Co., Ltd"
+    rows = [{"supplier_name": kl, "terms": "30% deposit"}, {"supplier_name": "Iron Master", "terms": "full"}]
+    book = T.TermsBook(rows, {"KLife": kl, "Nantong Ironman Sporting Industrial Co Ltd": "Iron Master", kl: "KLife"})
+    check(book.match(kl) is rows[0] and book.match("KLife") is rows[0], "K-Life finds its terms both ways")
+    check(book.match("Nantong Ironman Sporting Industrial Co Ltd") is rows[1],
+          "Iron Master's registered name finds its terms")
+
+
 def test_oct27():
     """27 Oct: K-Life shipment POs are one payment (Rizqi; the bulk order's deposit is
     reallocated to a shipment PO), and timing from scattered history (Rizhao Pioneer)."""
@@ -995,7 +1006,7 @@ def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
-               test_dec01_names, test_dec14, test_dec14_costs, test_data):
+               test_dec01_names, test_dec14, test_dec14_costs, test_dec15, test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")
