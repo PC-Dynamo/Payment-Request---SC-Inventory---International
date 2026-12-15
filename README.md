@@ -66,7 +66,7 @@ Live: <https://sc.dynamofitness.au/Applications/payment-request/>
 | ETA to port, ETD | The Order Department's Cin7 notes (`internalComments`) of every open PO, parsed with the Shipment Schedule's `delay_parse.py` (copy in `Outputs/`); if Cin7's own ETA moved after the last note, the forwarder ETA moves with it | every refresh |
 | Container, forwarder (and the ETA until a PO's notes are first read) | Shipment Schedule cache `/srv/team/sc/shipment-schedule` | it rebuilds Mon + Thu 14:00 AWST |
 | Payment terms | SC Master Data cache `/srv/team/sc/master-data` | **weekly** (Monday run) |
-| Branch → state, SKU → Retail/Commercial, supplier → Local/International | *Supplier and Branch Info.xlsx* (OneDrive / SharePoint) | every run; forced re-read when a new SKU or supplier cannot be identified |
+| Branch → state, SKU → Retail/Commercial, supplier → Local/International | **Retail Pro** master data, through the SC gateway (the Excel is retired) | every run; forced re-read when a new SKU or supplier cannot be identified |
 | Status, paid dates, manual lines | `Outputs/ledger.db` (SQLite), people's edits | live |
 
 The team's payment workbook is **not** read on a schedule.
@@ -98,7 +98,8 @@ Payment-term exceptions (special arrangements) and supplier-name aliases are in
 ```
 Outputs/
   cin7_client.py        read-only Cin7 client (GET only)
-  masters.py            Supplier and Branch Info master
+  masters.py            the SKU / branch master, from Retail Pro
+  retailpro_master.py   fetches it through the SC gateway
   sources.py            shipment-schedule cache + master-data payment terms
   delay_parse.py        Order Department's Cin7 notes -> ETA to port / ETD (copy of the Shipment Schedule's)
   update_cache.py       Cin7 delta -> payment_cache.json

@@ -2,122 +2,41 @@
 """
 masters.py - the Supplier and Branch Info master, read into lookup tables.
 
-Source of truth:
-  General - Supply Chain/1. Excel/Master Data/Supplier and Branch Info.xlsx
-    - sheet "Branch"          Cin7 branch/delivery name -> State
+Source of truth: RETAIL PRO, through the SC gateway, since 15 Dec 2026 (retailpro_master.py), laid out as the retired
+"Supplier and Branch Info.xlsx" was:
+    - sheet "Branch"          branch/delivery name -> State
     - sheet "State"           long state name -> 5 state codes (WA/NSW/VIC/SA/QLD)
     - sheet "SKU Information" SKU -> Supplier, Local/International, Commercial/not
 
-On the Windows box the workbook is read from OneDrive; it is usually open in
-Excel, so it is COPIED to the cache first (a direct openpyxl read raises
-PermissionError). On the Linux server that path does not exist, so the workbook
-comes down from SharePoint over Microsoft Graph with the credentials the other
-SC apps already mount. The report always states the master's own date.
+No Excel and no SharePoint. A supplier, type or Commercial flag is changed on the Retail Pro product card (Supply Chain
+planning) and is here at the next run. The cache keeps the last copy for a run that cannot reach Retail Pro, and the
+report always states the date it was last known to match, so a frozen master shows.
 """
 from __future__ import annotations
 
 import datetime as dt
-import os
 import re
-import shutil
-import urllib.parse
 from pathlib import Path
 
 import openpyxl
 
+import cin7_client
+import retailpro_master
+
 HERE = Path(__file__).resolve().parent
 CACHE_DIR = HERE / "cache"
 MASTER_CACHE = CACHE_DIR / "master_supplier_branch.xlsx"
-
-ONEDRIVE_MASTER = Path(os.environ.get(
-    "SUPPLIER_MASTER_LIVE",
-    r"C:\Users\phnxd\OneDrive - Dynamo fitness\General - Supply Chain"
-    r"\1. Excel\Master Data\Supplier and Branch Info.xlsx"))
-
-GRAPH_ENV = os.environ.get("GRAPH_ENV", "/app/secrets/graph.env")
-SP_HOST = os.environ.get("SP_HOST", "dynamofitness565.sharepoint.com")
-SP_SITE = os.environ.get("SP_SITE", "/sites/SupplyChain")
-SP_SUPPLIER = os.environ.get(
-    "SP_SUPPLIER_MASTER", "General/1. Excel/Master Data/Supplier and Branch Info.xlsx")
 
 STATE_CODES = ["NSW", "VIC", "QLD", "WA", "SA"]
 STALE_AFTER_DAYS = 7
 
 
 # ------------------------------------------------------------------ retrieval
-def _graph_client():
-    if not os.path.exists(GRAPH_ENV):
-        return None
-    import requests
-    env: dict[str, str] = {}
-    with open(GRAPH_ENV) as fh:
-        for ln in fh:
-            ln = ln.strip()
-            if "=" in ln and not ln.startswith("#"):
-                k, v = ln.split("=", 1)
-                env[k] = v
-    tok = requests.post(
-        f"https://login.microsoftonline.com/{env['GRAPH_TENANT_ID']}/oauth2/v2.0/token",
-        data={"client_id": env["GRAPH_CLIENT_ID"],
-              "client_secret": env["GRAPH_CLIENT_SECRET"],
-              "scope": "https://graph.microsoft.com/.default",
-              "grant_type": "client_credentials"}, timeout=60).json()["access_token"]
-    H = {"Authorization": f"Bearer {tok}"}
-    site_id = requests.get(f"https://graph.microsoft.com/v1.0/sites/{SP_HOST}:{SP_SITE}",
-                           headers=H, timeout=60).json()["id"]
-    drive_id = requests.get(f"https://graph.microsoft.com/v1.0/sites/{site_id}/drive",
-                            headers=H, timeout=60).json()["id"]
-    return H, drive_id
-
-
-def _from_sharepoint(dest: Path, force: bool = False) -> str:
-    """Download the master from SharePoint. Never raises - a master sync failure
-    must be visible in the report, not fatal to the run."""
-    import requests
-    try:
-        client = _graph_client()
-        if not client:
-            return "no graph credentials"
-        H, drive_id = client
-        q = urllib.parse.quote(SP_SUPPLIER)
-        meta = requests.get(f"https://graph.microsoft.com/v1.0/drives/{drive_id}/root:/{q}",
-                            headers=H, timeout=60)
-        if meta.status_code != 200:
-            return f"not found on SharePoint ({meta.status_code})"
-        j = meta.json()
-        remote = dt.datetime.strptime(j["lastModifiedDateTime"][:19],
-                                      "%Y-%m-%dT%H:%M:%S").replace(tzinfo=dt.timezone.utc)
-        if not force and dest.exists():
-            local = dt.datetime.fromtimestamp(dest.stat().st_mtime, tz=dt.timezone.utc)
-            if local >= remote:
-                return "up-to-date"
-        blob = requests.get(
-            f"https://graph.microsoft.com/v1.0/drives/{drive_id}/root:/{q}:/content",
-            headers=H, timeout=300)
-        if blob.status_code != 200:
-            return f"download failed ({blob.status_code})"
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        tmp = dest.with_suffix(".tmp")
-        tmp.write_bytes(blob.content)
-        tmp.replace(dest)
-        return f"refreshed from SharePoint ({j['lastModifiedDateTime']})"
-    except Exception as exc:  # noqa: BLE001
-        return f"graph error: {exc}"
-
-
 def sync_master(force: bool = False) -> dict:
-    """Refresh the cached master and report where it came from and how old it is."""
+    """Refresh the cached master from Retail Pro and report where it came from and how old it is. Never raises: a failed
+    refresh must be visible in the report, not fatal to the run. (`force` is kept for the callers; every call asks.)"""
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
-    status = None
-    if ONEDRIVE_MASTER.exists():
-        try:
-            shutil.copy2(ONEDRIVE_MASTER, MASTER_CACHE)   # the live file is often open
-            status = "copied from OneDrive"
-        except Exception as exc:  # noqa: BLE001
-            status = f"OneDrive copy failed: {exc}"
-    if status is None or not MASTER_CACHE.exists() or force and not ONEDRIVE_MASTER.exists():
-        sp = _from_sharepoint(MASTER_CACHE, force=force)
-        status = f"{status}; {sp}" if status else sp
+    status = retailpro_master.fetch(MASTER_CACHE, cin7_client.BASE_URL, cin7_client.USERNAME, cin7_client.PASSWORD)["status"]
     if not MASTER_CACHE.exists():
         return {"status": f"MISSING ({status})", "file_date": None, "age_days": None,
                 "stale": True}
