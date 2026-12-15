@@ -60,8 +60,14 @@ class TermsBook:
         k = _key(supplier)
         if not k:
             return None
-        if k in self.aliases:
-            return self.by_key.get(_key(self.aliases[k]))
+        # An alias may point at a name that is itself an alias now (K-Life -> KLife
+        # -> Xiamen K-Life once Retail Pro became the master): follow it.
+        seen, at = set(), k
+        while at in self.aliases and at not in seen:
+            seen.add(at)
+            at = _key(self.aliases[at])
+            if at in self.by_key:
+                return self.by_key[at]
         if k in self.by_key:
             return self.by_key[k]
         toks = _tokens(supplier)

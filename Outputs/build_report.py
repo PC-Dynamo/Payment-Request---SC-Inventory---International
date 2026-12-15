@@ -171,7 +171,9 @@ def build_payload() -> dict:
     cal_path = HERE / "calibration.json"
     calibration = json.loads(cal_path.read_text(encoding="utf-8")) if cal_path.exists() else {}
     states = L.all_line_states()
-    auto, stats = P.auto_lines(cache, terms.get("payment_terms") or [], ov, calibration, states)
+    # Supplier names as Retail Pro has them; a name set in overrides.json still wins.
+    named = {**ov, "term_aliases": {**(terms.get("aliases") or {}), **(ov.get("term_aliases") or {})}}
+    auto, stats = P.auto_lines(cache, terms.get("payment_terms") or [], named, calibration, states)
     L.archive_lines([ln for ln in auto if is_payment_record(effective_state(ln, states))])
     # A planned request date recorded before plans kept their due date (or on a
     # line that has just become a deposit) is anchored to today's due date.
