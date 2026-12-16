@@ -748,9 +748,12 @@ def merge(auto: list[dict], states: dict[str, dict], manual: list[dict],
         if req is None and status not in ("Paid", "Not Payable", "Date TBC", "Awaiting Approval"):
             req = request_day_for(due, today, wd) if due else nxt_l
         carried = None
-        if status == "For Payment" and req is not None and req < nxt_l:
-            # Planned for a pay run that has passed and still not paid: it goes
+        if status == "For Payment" and req is not None and req < today:
+            # Planned for a date that has passed and still not paid: it goes
             # in the next run (UAT: three POs still showed 6 Oct on 9 Oct).
+            # A date still to come stays as typed even when it is not a pay-run
+            # day: Accounts also pay between runs (16 Dec, Elrina: PO-137233 USD
+            # set to Thu 17 Dec kept showing Tue 22 Dec).
             carried, req = req, nxt_l
         if row.get("check_point") and status not in ("Requested", "Paid", "Not Payable"):
             # Purple CHECK until the line goes to Accounts; the note stays in Checks.
@@ -783,7 +786,7 @@ def merge(auto: list[dict], states: dict[str, dict], manual: list[dict],
             "in_request": bool(status == "For Payment" and req and req <= nxt_l),
             # The whole batch for this line's next pay run: still to send + already sent.
             "this_request": bool((status == "For Payment" and req and req <= nxt_l)
-                                 or (status == "Requested" and req == nxt_l)),
+                                 or (status == "Requested" and req and today <= req <= nxt_l)),
             "in_window": bool(status in ("For Payment", "Requested", "On Hold", "Forecast")
                               and req and req <= horizon),
         })

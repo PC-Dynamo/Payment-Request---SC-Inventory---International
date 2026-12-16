@@ -216,7 +216,9 @@ def api_submit():
         r = by_id.get(str(lid))
         if not r or r["status"] != "For Payment":
             continue
-        ch = {"status": "Requested", "request_date": r.get("next_run") or when["next_request"]}
+        run = r.get("next_run") or when["next_request"]
+        # A date typed before the next pay run (an off-cycle payment) is kept.
+        ch = {"status": "Requested", "request_date": min(r.get("request_date") or run, run)}
         if r["source"] == "manual":
             L.update_manual(r["manual_id"], ch, who)
         else:
