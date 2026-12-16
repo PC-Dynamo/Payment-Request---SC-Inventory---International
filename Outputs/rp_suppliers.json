@@ -1,5 +1,5 @@
 {
- "_about": "Retail Pro's international suppliers (Suppliers, head office), snapshot 1 Dec 2026. The register shows every supplier under its Retail Pro name: POs Retail Pro raises in Cin7 already carry it, and older Cin7 spellings are matched to it (payments.supplier_namer). Retail Pro's own names win; add a supplier here when Retail Pro adds one and an older Cin7 spelling still shows.",
+ "_about": "Retail Pro's international suppliers (Suppliers, head office), snapshot 1 Dec 2026. The register shows every supplier under its Retail Pro name: POs Retail Pro raises in Cin7 already carry it, and older Cin7 spellings are matched to it (payments.supplier_namer). Retail Pro's own names win; add a supplier here when Retail Pro adds one and an older Cin7 spelling still shows. 15 Dec 2026: Iron Bull and Realleader renamed to the company on their invoices (Accounts); Iron Bull has two rows, the first only links its old name - keep it above the Iron Bull row.",
  "as_of": "2026-12-01",
  "suppliers": [
   {"name": "First Degree Fitness Limited", "preferred_name": "FDF First Degree Fitness"},
@@ -20,12 +20,13 @@
   {"name": "Qingdao Simple&Reliable Trading Co., Ltd", "preferred_name": "Beast Well"},
   {"name": "Qingzhou Hengyi New Material Technology Co. Ltd", "preferred_name": "Qingzhou Hengyi New Material"},
   {"name": "Rizhao Land Sea Fitness Goods Co Ltd", "preferred_name": "CKB Fitness Rizhao Land"},
-  {"name": "Rizhao Pioneer Barbell & Fitness Inc.", "preferred_name": "Iron Bull"},
+  {"name": "Rizhao Pathfer International Trading Company", "preferred_name": "Rizhao Pioneer Barbell & Fitness Inc."},
+  {"name": "Rizhao Pathfer International Trading Company", "preferred_name": "Iron Bull"},
   {"name": "Shandong Brightway Fitness Equipment Co. Ltd", "preferred_name": "Shandong Brightway"},
   {"name": "Shandong Crossmax Fitness Co., Ltd", "preferred_name": "Crossmax"},
   {"name": "Shandong Daylong Fitness Technology Co., Ltd.", "preferred_name": "Bodylonger"},
   {"name": "Shandong Dongli Health and Technology", "preferred_name": "Shandong Dongli"},
-  {"name": "Shandong Realleader Fitness Co., Ltd", "preferred_name": "Realleader"},
+  {"name": "REALLEADER SPORTS (SHANDONG) CO., LTD.", "preferred_name": "Realleader"},
   {"name": "Shandong Relax Health Industry Co., Ltd.", "preferred_name": "Relax Fitness"},
   {"name": "Shandong Tianzhan Fitness Equipment Co Ltd", "preferred_name": "Tianzhan Fitness"},
   {"name": "Shandong VOG Sports Products Co. Ltd", "preferred_name": "Shandong VOG"},

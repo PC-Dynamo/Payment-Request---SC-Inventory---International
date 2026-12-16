@@ -439,6 +439,21 @@ def test_dec15():
           "Iron Master's registered name finds its terms")
 
 
+def test_dec15_names():
+    """15 Dec (Accounts): Iron Bull and Realleader go by the company on their invoices. The
+    old names still lead to them, and Iron Bull keeps its 30% deposit."""
+    rp = json.loads((HERE / "rp_suppliers.json").read_text(encoding="utf-8"))["suppliers"]
+    ov = json.loads((HERE / "overrides.json").read_text(encoding="utf-8"))
+    name = P.supplier_namer(rp)
+    ib, rl = "Rizhao Pathfer International Trading Company", "REALLEADER SPORTS (SHANDONG) CO., LTD."
+    check(all(name(v) == (ib, "Iron Bull") for v in (ib, "Iron Bull", "RIZHAO PIONEER BARBELL & FITNESS INC.")),
+          "Iron Bull: the invoice name, and the old names lead to it")
+    check(all(name(v) == (rl, "Realleader") for v in (rl, "Real Leader", "Shandong Realleader Fitness Co., Ltd")),
+          "Realleader: the invoice name, and the old names lead to it")
+    row = {"supplier_name": "Iron bull", "terms": "30% Deposit, 70% to be paid before shipment", "deposit_pct": "30"}
+    check(T.TermsBook([row], ov["term_aliases"]).match(ib) is row, "Iron Bull's terms are found under the invoice name")
+
+
 def test_oct27():
     """27 Oct: K-Life shipment POs are one payment (Rizqi; the bulk order's deposit is
     reallocated to a shipment PO), and timing from scattered history (Rizhao Pioneer)."""
@@ -1006,7 +1021,7 @@ def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
-               test_dec01_names, test_dec14, test_dec14_costs, test_dec15, test_data):
+               test_dec01_names, test_dec14, test_dec14_costs, test_dec15, test_dec15_names, test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")
