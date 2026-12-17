@@ -1017,11 +1017,38 @@ def test_dec14_costs():
         U.fetch_products_usd = saved
 
 
+def test_dec16():
+    """16 Dec (Elrina): PO-137233, USD, request date typed as Thu 17 Dec kept showing
+    Tue 22 Dec. Only a date that has passed moves to the next pay run."""
+    ln = {"line_id": "PO-137233|full", "po": "PO-137233", "kind": "full", "source": "auto",
+          "currency": "USD", "amount_auto": 22077.2, "due_auto": "2026-12-16",
+          "etd": "2026-11-28", "vendor": "Imbell"}
+    def show(today, req, status=None):
+        st = {ln["line_id"]: {"request_date": req, "plan_due": "2026-12-16", "status": status}}
+        return P.merge([dict(ln)], st, [], D(today))[0][0]
+    for today in ("2026-12-16", "2026-12-17"):
+        r = show(today, "2026-12-17")
+        check(r["request_date"] == "2026-12-17" and not r["carried_from"] and r["status"] == "For Payment"
+              and r["this_request"], f"on {today}: the typed Thu 17 Dec is shown as typed, still to pay")
+    r = show("2026-12-18", "2026-12-17")
+    check(r["request_date"] == "2026-12-22" and r["carried_from"] == "2026-12-17",
+          "17 Dec passed and not paid: moves to Tue 22 Dec")
+    r = show("2026-12-16", "2026-12-15")
+    check(r["request_date"] == "2026-12-22" and r["carried_from"] == "2026-12-15",
+          "the missed 15 Dec run still moves to 22 Dec")
+    r = show("2026-12-16", "2026-12-17", "Requested")
+    check(r["request_date"] == "2026-12-17" and r["this_request"],
+          "sent to Accounts for 17 Dec: stays in the current batch")
+    check(not show("2026-12-18", "2026-12-17", "Requested")["this_request"],
+          "sent for a date that has passed: not in the next batch")
+
+
 def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
-               test_dec01_names, test_dec14, test_dec14_costs, test_dec15, test_dec15_names, test_data):
+               test_dec01_names, test_dec14, test_dec14_costs, test_dec15, test_dec15_names, test_dec16,
+               test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")
