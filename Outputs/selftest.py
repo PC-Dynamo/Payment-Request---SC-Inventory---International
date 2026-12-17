@@ -1043,12 +1043,26 @@ def test_dec16():
           "sent for a date that has passed: not in the next batch")
 
 
+def test_dec17_po_link():
+    """17 Dec (Rey): the PO link opened Cin7, which the team no longer has; a PO raised
+    in Retail Pro (PO-MLG6690) has no Cin7 id at all. Links find the PO in Retail Pro."""
+    import build_report as B
+    t = B.load_overrides().get("po_url_template") or ""
+    check(t.startswith("https://retailpro.dynamofitness.au/") and t.count("{ref}") == 1,
+          "the PO link searches Retail Pro by PO number")
+    page = HERE.parent / "server" / "templates" / "dashboard.html"
+    if page.exists():                     # not in the container's Outputs mount
+        html = page.read_text(encoding="utf-8")
+        check("META.po_url_template" in html and "cin7_url_template" not in html
+              and "go.cin7.com" not in html, "the page has no Cin7 link left")
+
+
 def main() -> int:
     for fn in (test_request_days, test_po_list, test_terms, test_merge, test_ledger, test_uat_rules, test_uat_13oct,
                test_oct15, test_uat_16oct, test_oct26, test_oct27, test_oct28, test_oct29, test_oct30, test_nov02,
                test_nov06, test_nov13, test_nov13_check_point, test_nov16, test_nov17, test_nov24, test_dec01,
                test_dec01_names, test_dec14, test_dec14_costs, test_dec15, test_dec15_names, test_dec16,
-               test_data):
+               test_dec17_po_link, test_data):
         print(fn.__name__)
         fn()
     print(f"\n{'FAILED' if FAILS else 'OK'}: {len(FAILS)} failure(s)")

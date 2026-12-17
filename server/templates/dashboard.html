@@ -461,9 +461,9 @@ const ALLCOLS=[   // [key, header, width weight (px at ~1700 wide), kind, editab
   ["edit","",48],
 ];
 let COLS=ALLCOLS;
-function cin7Link(r){
-  const t=META.cin7_url_template;if(!t||!r.cin7_id||r.source!=="auto")return esc(r.po);
-  return `<a href="${esc(t.replace("{id}",encodeURIComponent(r.cin7_id)).replace("{ref}",encodeURIComponent(r.po)))}" target="_blank" rel="noopener">${esc(r.po)}</a>`;
+function poLink(r){  // opens the PO in Retail Pro (was Cin7 until 17 Dec 2026)
+  const t=META.po_url_template;if(!t||!r.po||r.source!=="auto")return esc(r.po);
+  return `<a href="${esc(t.replace("{ref}",encodeURIComponent(r.po)))}" target="_blank" rel="noopener" title="Find this PO in Retail Pro">${esc(r.po)}</a>`;
 }
 function editable(r,c){
   if(!c[4])return false;
@@ -475,7 +475,7 @@ function cell(r,c){
   switch(key){
     case "sel": return r.status==="For Payment"?`<input type="checkbox" class="sel" data-id="${esc(r.line_id)}" ${selected.has(r.line_id)?"checked":""} aria-label="select">`:"";
     case "vendor_entity": return `${esc(r.vendor_entity)}${r.flags&&r.flags.length?` <span class="flag" title="${esc(r.flags.join("\n"))}">⚠</span>`:""}`;
-    case "po": return cin7Link(r)+(r.bulk?'<span class="rv" title="Bulk order">BULK</span>':r.review?`<span class="rv" title="${esc(r.review)}">CHECK</span>`:"");
+    case "po": return poLink(r)+(r.bulk?'<span class="rv" title="Bulk order">BULK</span>':r.review?`<span class="rv" title="${esc(r.review)}">CHECK</span>`:"");
     case "eta_port": return r.eta_note&&r.eta_port?`<span title="From the Order Department's Cin7 note of ${esc(dd(r.eta_note))} ${esc(String(r.eta_note).slice(11,16))}">${esc(dd(r.eta_port))}</span>`:esc(dd(r.eta_port));
     case "etd": return esc(dd(r.etd))+(r.etd_estimated&&r.etd?'<span class="muted" title="estimated from ETA and transit time">*</span>':"");
     case "request_date": return (r.request_from_paid?`<span title="No request date was saved - shown under the pay run on or before the paid date">${esc(dd(r.request_date))}</span>`:esc(dd(r.request_date)))+(r.carried_from?`<span class="muted" title="Planned for ${esc(dd(r.carried_from))}, not paid yet - moved to the next pay run">↻</span>`:"")
