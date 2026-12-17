@@ -42,7 +42,8 @@
  },
  "transit_note": "China port to AU port, upper bound of the Shipment Schedule transit remark. Used only to estimate an ETD when Cin7 has none.",
  "forecast_weeks": 4,
- "cin7_url_template": "https://go.cin7.com/Cloud/TransactionEntry/TransactionEntry.aspx?idCustomerAppsLink=89820&OrderId={id}",
+ "po_url_template": "https://retailpro.dynamofitness.au/app/inventory/purchase-orders?q={ref}",
+ "po_url_note": "Retail Pro's PO list, searched by PO number: it finds a Retail Pro number (PO-MLG6690) and an old Cin7 number (PO-137233, kept as the order's supplier ref). Was go.cin7.com until 17 Dec 2026 (Rey): the team no longer has Cin7, and a PO raised in Retail Pro has no Cin7 id.",
  "bulk_deposit_suppliers": [
   "Xiamen K-Life Sport Co., Ltd"
  ],

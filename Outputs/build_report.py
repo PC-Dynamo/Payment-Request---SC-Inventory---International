@@ -216,7 +216,7 @@ def build_payload() -> dict:
             "forecast_weeks": int(ov.get("forecast_weeks") or 4),
             "pay_weekdays": {k.upper(): [int(x) for x in v]
                              for k, v in (ov.get("pay_weekdays") or {}).items()} or None,
-            "cin7_url_template": ov.get("cin7_url_template") or "",
+            "po_url_template": ov.get("po_url_template") or "",
             "states": STATES,
             "statuses": L.STATUSES,
             "currencies": L.CURRENCIES,
